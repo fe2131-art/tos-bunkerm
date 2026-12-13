@@ -1,0 +1,406 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # BunkerM v2.1.0 is a self-hosted MQTT
+    # broker with a management dashboard, in
+    # one container on your TerraMaster NAS:
+    # an Eclipse Mosquitto broker (MQTT 3.1.1
+    # and 5, dynamic-security clients, roles
+    # and topic ACLs) plus a web UI at
+    # http://<NAS>:18989 for clients, ACLs,
+    # live topics, monitoring, message
+    # history and local automation agents.
+    # MQTT clients connect to <NAS>:19089.
+    # Packaged from the upstream author's
+    # official Docker Hub image
+    # bunkeriot/bunkerm:v2.1.0, version-pinned
+    # for amd64 and arm64 (verified from the
+    # Docker Hub API), not latest. One
+    # container with embedded SQLite history;
+    # no external database or service is
+    # needed. Licence: Apache-2.0 (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt); BunkerM and
+    # Mosquitto are trademarks of their
+    # owners and the names are not used to
+    # endorse this package. The optional
+    # paid BunkerAI cloud assistant is not
+    # enabled in this package (see below).
+    image: bunkeriot/bunkerm:v2.1.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # All state lives under the app data
+    # folder, in subfolders: data (web user
+    # accounts, generated secret files, the
+    # generated MQTT administrator password,
+    # agents, anomaly database), mosquitto-
+    # data (broker persistence and the
+    # dynamic-security client/ACL file),
+    # history (message-history SQLite),
+    # mosquitto-etc (broker configuration and
+    # any bridge certificates you add), logs
+    # and monitor-data. Privacy: MQTT
+    # messages and history, client
+    # credentials and ACLs, web accounts and
+    # the generated secret files live only
+    # there; whoever can read the folder or
+    # its backups can read them, and
+    # deleting the folder deletes them.
+    # Back it up before upgrades.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/nextjs/data
+      - /Volume1/DockerAppData/__APP_ID__/mosquitto-data:/var/lib/mosquitto
+      - /Volume1/DockerAppData/__APP_ID__/history:/var/lib/history
+      - /Volume1/DockerAppData/__APP_ID__/mosquitto-etc:/etc/mosquitto
+      - /Volume1/DockerAppData/__APP_ID__/logs:/var/log
+      - /Volume1/DockerAppData/__APP_ID__/monitor-data:/app/monitor/data
+      - /Volume1/DockerAppData/__APP_ID__/next-cache:/nextjs/.next/cache
+    # Two published ports: 18989 is the web
+    # dashboard (2000 inside the container,
+    # plain HTTP) and 19089 is MQTT (1900
+    # inside, plain MQTT without TLS).
+    # Authentication: open the dashboard
+    # first and create the administrator
+    # account in the setup wizard; the first
+    # registered user becomes administrator
+    # and registration then stays open for
+    # ordinary user accounts, so claim the
+    # administrator account immediately.
+    # No fixed or default credential is
+    # packaged: the upstream default MQTT
+    # administrator credential is replaced
+    # before the broker starts with a random
+    # password generated into
+    # DockerAppData/bunkerm-fe2131art/data/mqtt-admin-password.txt
+    # (mode 600; read it in the TOS file
+    # manager or over SSH) for the internal
+    # admin client "bunker"; create separate
+    # MQTT clients with their own passwords
+    # under ACL in the dashboard for your
+    # devices, and do not change the
+    # "bunker" client password in the UI
+    # (the generated file is authoritative
+    # and is re-applied on restart; delete
+    # the file and restart to rotate it).
+    # Anonymous MQTT access is off. Keep
+    # both ports on a trusted LAN only and
+    # never expose them to the internet or
+    # forward them through your router; use
+    # a VPN for remote access.
+    ports:
+      - "18989:2000"
+      - "19089:1900"
+    # No secret is written in this file: the
+    # session, JWT and internal API secrets
+    # and the MQTT administrator password
+    # are generated on first start into the
+    # data folder (see the entrypoint) and
+    # passed to the app in its environment
+    # only. Third-party API disclosure: as
+    # packaged the app sends nothing outside
+    # the container on its own. Upstream's
+    # one-time free Community activation
+    # would silently contact
+    # https://api.bunkerai.dev on first
+    # start with a random instance ID; this
+    # package points the activation and
+    # BunkerAI cloud URLs at a loopback
+    # discard address instead, so no such
+    # contact happens and the paid BunkerAI
+    # cloud assistant stays off. Everything
+    # except creating local automation
+    # agents (watchers and schedules, capped
+    # at two in the Community edition) works
+    # without activation; to enable agents,
+    # get a free Community key for the
+    # instance ID shown in the dashboard
+    # from bunkerai.dev yourself and paste
+    # it into the dashboard, where it is
+    # verified locally. It contacts only
+    # what you configure: MQTT clients and
+    # bridges you set up, and a local LLM
+    # endpoint if you configure one. No
+    # telemetry.
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - MQTT_BROKER=localhost
+      - MQTT_PORT=1900
+      - MQTT_USERNAME=bunker
+      - MOSQUITTO_IP=127.0.0.1
+      - MOSQUITTO_PORT=1900
+      - MOSQUITTO_ADMIN_USERNAME=bunker
+      - HOST_ADDRESS=localhost
+      - FRONTEND_URL=http://localhost:2000
+      - ALLOWED_ORIGINS=*
+      - ALLOWED_HOSTS=*
+      - COOKIE_SECURE=false
+      - DATA_DIR=/nextjs/data
+      - HISTORY_DB_PATH=/var/lib/history/history.db
+      - DYNSEC_PATH=/var/lib/mosquitto/dynamic-security.json
+      - DYNSEC_JSON_PATH=/var/lib/mosquitto/dynamic-security.json
+      - MOSQUITTO_CONF_PATH=/etc/mosquitto/mosquitto.conf
+      - MOSQUITTO_BACKUP_DIR=/tmp/mosquitto_backups
+      - DYNSEC_BACKUP_DIR=/tmp/dynsec_backups
+      - BUNKERAI_API_KEY=
+      - BUNKERAI_ACTIVATION_URL=http://127.0.0.1:9
+      - BUNKERAI_CLOUD_URL=http://127.0.0.1:9
+      - BUNKERAI_WS_URL=ws://127.0.0.1:9/connect
+    # Runs as the unprivileged user
+    # 1000:1000 from the start, with no root
+    # phase. The upstream image declares no
+    # user and its supervisord configuration
+    # starts every program as root (the
+    # broker as the mosquitto user), so this
+    # package replaces the entrypoint
+    # (below) with an equivalent setup that
+    # needs no root: the backend code is
+    # copied to /tmp so its log files are
+    # writable, the supervisord and nginx
+    # configurations are regenerated
+    # without user switching and with pid,
+    # socket and temp paths in /tmp, and
+    # every persistent write is inside the
+    # mounts above. It listens on the
+    # unprivileged ports 2000 and 1900. No
+    # privileged mode, host networking,
+    # devices or docker socket are needed.
+    user: "1000:1000"
+    # Entrypoint, all as uid 1000: create
+    # the data subfolders; seed the broker
+    # configuration and dynamic-security
+    # file (embedded below, matching the
+    # image's own configuration) only if
+    # absent (your later edits are kept;
+    # the inactive example bridge file from
+    # upstream is not seeded); generate the
+    # secret files and the MQTT
+    # administrator password only if absent
+    # (mode 600, existing files kept) and
+    # make the dynamic-security admin client
+    # match the generated password, so the
+    # upstream default credential never
+    # reaches the network; copy the backend
+    # to /tmp and regenerate the
+    # supervisord and nginx configurations
+    # for non-root running; then exec
+    # supervisord, which starts the broker,
+    # the internal APIs, the dashboard and
+    # nginx unchanged.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /nextjs/data /var/lib/mosquitto /var/lib/history /etc/mosquitto/conf.d /etc/mosquitto/certs /var/log/mosquitto /var/log/supervisor /var/log/nginx /var/log/api /tmp/mosquitto_backups /tmp/dynsec_backups /tmp/nginx-temp/client /tmp/nginx-temp/proxy /tmp/nginx-temp/fastcgi /tmp/nginx-temp/uwsgi /tmp/nginx-temp/scgi
+        if [ ! -f /etc/mosquitto/mosquitto.conf ]; then
+          cat > /etc/mosquitto/mosquitto.conf <<'MOSQUITTO_CONF'
+          # MQTT listener on port 1900
+          listener 1900
+          per_listener_settings false
+          allow_anonymous false
+
+          # HTTP listener for Dynamic Security Plugin on port 8080
+          listener 8080
+          #password_file /etc/mosquitto/passwd
+          password_file /etc/mosquitto/mosquitto_passwd
+          # Dynamic Security Plugin configuration
+          plugin /usr/lib/mosquitto_dynamic_security.so
+          plugin_opt_config_file /var/lib/mosquitto/dynamic-security.json
+          log_dest file /var/log/mosquitto/mosquitto.log
+          log_type all
+          log_timestamp true
+          persistence true
+          persistence_location /var/lib/mosquitto/
+          persistence_file mosquitto.db
+        MOSQUITTO_CONF
+          sed -i 's/^ *//' /etc/mosquitto/mosquitto.conf
+        fi
+        if [ ! -f /var/lib/mosquitto/dynamic-security.json ]; then
+          cat > /var/lib/mosquitto/dynamic-security.json <<'DYNSEC_JSON'
+          {
+            "defaultACLAccess": {
+              "publishClientSend": true,
+              "publishClientReceive": true,
+              "subscribe": true,
+              "unsubscribe": true
+            },
+            "clients": [
+              {
+                "username": "bunker",
+                "textname": "Dynsec admin user",
+                "roles": [
+                  {
+                    "rolename": "admin"
+                  }
+                ]
+              }
+            ],
+            "groups": [],
+            "roles": [
+              {
+                "rolename": "admin",
+                "acls": [
+                  {
+                    "acltype": "publishClientSend",
+                    "topic": "$CONTROL/dynamic-security/#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "publishClientReceive",
+                    "topic": "$CONTROL/dynamic-security/#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "publishClientReceive",
+                    "topic": "$SYS/#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "publishClientReceive",
+                    "topic": "#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "subscribePattern",
+                    "topic": "#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "subscribePattern",
+                    "topic": "$CONTROL/dynamic-security/#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "subscribePattern",
+                    "topic": "$SYS/#",
+                    "priority": 0,
+                    "allow": true
+                  },
+                  {
+                    "acltype": "unsubscribePattern",
+                    "topic": "#",
+                    "priority": 0,
+                    "allow": true
+                  }
+                ]
+              }
+            ]
+          }
+        DYNSEC_JSON
+        fi
+        touch /etc/mosquitto/mosquitto_passwd /var/log/mosquitto/mosquitto.log /var/log/mosquitto/mosquitto.err.log /var/log/api/api_activity.log
+        chmod 664 /var/lib/mosquitto/dynamic-security.json /etc/mosquitto/mosquitto_passwd || true
+        gen_secret() {
+          if [ ! -s "$1" ]; then
+            umask 077
+            od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$1"
+            echo >> "$1"
+            umask 022
+          fi
+          chmod 600 "$1"
+        }
+        gen_secret /nextjs/data/.auth_secret
+        gen_secret /nextjs/data/.jwt_secret
+        gen_secret /nextjs/data/.api_key
+        gen_secret /nextjs/data/mqtt-admin-password.txt
+        AUTH_SECRET=$(cat /nextjs/data/.auth_secret)
+        JWT_SECRET=$(cat /nextjs/data/.jwt_secret)
+        API_KEY=$(cat /nextjs/data/.api_key)
+        MQTT_PASSWORD=$(cat /nextjs/data/mqtt-admin-password.txt)
+        MOSQUITTO_ADMIN_PASSWORD=$MQTT_PASSWORD
+        export AUTH_SECRET JWT_SECRET API_KEY MQTT_PASSWORD MOSQUITTO_ADMIN_PASSWORD
+        python3 - <<'PY'
+        import base64, hashlib, json, os, secrets
+        path = "/var/lib/mosquitto/dynamic-security.json"
+        with open("/nextjs/data/mqtt-admin-password.txt") as fh:
+            password = fh.read().strip()
+        with open(path) as fh:
+            data = json.load(fh)
+        clients = data.setdefault("clients", [])
+        admin = None
+        for client in clients:
+            if client.get("username") == "bunker":
+                admin = client
+                break
+        if admin is None:
+            admin = {"username": "bunker",
+                     "textname": "Dynsec admin user",
+                     "roles": [{"rolename": "admin"}]}
+            clients.append(admin)
+        salt = base64.b64decode(admin.get("salt", "") + "==")
+        iterations = int(admin.get("iterations", 101))
+        current = admin.get("password", "")
+        digest = hashlib.pbkdf2_hmac(
+            "sha512", password.encode(), salt, iterations, dklen=64)
+        if base64.b64encode(digest).decode() != current:
+            salt = secrets.token_bytes(12)
+            digest = hashlib.pbkdf2_hmac(
+                "sha512", password.encode(), salt, iterations, dklen=64)
+            admin["salt"] = base64.b64encode(salt).decode()
+            admin["password"] = base64.b64encode(digest).decode()
+            admin["iterations"] = iterations
+            tmp = path + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(data, fh, indent=2)
+            os.chmod(tmp, 0o664)
+            os.replace(tmp, path)
+        PY
+        rm -rf /tmp/bunkerm-app
+        cp -a /app /tmp/bunkerm-app
+        mkdir -p /tmp/bunkerm-app/monitor/data
+        sed -e '/^user=/d' \
+            -e 's|/var/run/supervisor.sock|/tmp/supervisor.sock|g' \
+            -e 's|/var/run/supervisord.pid|/tmp/supervisord.pid|g' \
+            -e 's|directory=/app$|directory=/tmp/bunkerm-app|' \
+            -e 's|directory=/app/|directory=/tmp/bunkerm-app/|g' \
+            -e 's|PYTHONPATH="/app"|PYTHONPATH="/tmp/bunkerm-app"|' \
+            -e 's|PYTHONPATH="/app/|PYTHONPATH="/tmp/bunkerm-app/|g' \
+            -e 's|/app/clientlogs/main.py|/tmp/bunkerm-app/clientlogs/main.py|' \
+            -e 's|/app/connector_agent/main.py|/tmp/bunkerm-app/connector_agent/main.py|' \
+            -e 's|^command=nginx .*|command=nginx -c /tmp/bunkerm-nginx.conf -g "daemon off;"|' \
+            /etc/supervisor/conf.d/supervisord.conf > /tmp/bunkerm-supervisord.conf
+        cat > /tmp/bunkerm-nginx.conf <<'EOF'
+        user root;
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log /var/log/nginx/error.log notice;
+        events { worker_connections 1024; }
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          access_log /var/log/nginx/access.log;
+          sendfile on;
+          keepalive_timeout 65;
+          client_body_temp_path /tmp/nginx-temp/client;
+          proxy_temp_path /tmp/nginx-temp/proxy;
+          fastcgi_temp_path /tmp/nginx-temp/fastcgi;
+          uwsgi_temp_path /tmp/nginx-temp/uwsgi;
+          scgi_temp_path /tmp/nginx-temp/scgi;
+          include /etc/nginx/conf.d/*.conf;
+        }
+        EOF
+        exec /usr/bin/supervisord -c /tmp/bunkerm-supervisord.conf
+    # Healthcheck: curl is in the image; it
+    # probes the dashboard setup-status
+    # endpoint through nginx on loopback
+    # port 2000, which answers 200 whether
+    # or not setup is complete.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:2000/api/auth/setup-status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18989
+    protocol: http
